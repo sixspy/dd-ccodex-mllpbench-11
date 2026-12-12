@@ -337,8 +337,63 @@ th {
   color: var(--danger);
 }
 
+.reject-gallery .nack-audit {
+  margin-top: 0.35rem;
+  padding: 0.35rem 0.5rem;
+  background: #2a1820;
+  border-left: 2px solid var(--danger);
+  border-radius: 6px;
+  font-family: ui-monospace, Consolas, monospace;
+}
+
+.reject-gallery .nack-audit small {
+  display: block;
+  color: #ffd4dc;
+}
+
 /* utility spacing helpers */
 .mt-1 { margin-top: 0.5rem; }
 .mt-2 { margin-top: 1rem; }
 .mb-1 { margin-bottom: 0.5rem; }
 .mb-2 { margin-bottom: 1rem; }
+
+/* 签收状态灯：唯一口径来自后端 signoff=signed，其余一律不得显示为可签收绿。 */
+.sign-lamp {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+
+.sign-lamp::before {
+  content: "";
+  width: 0.7rem;
+  height: 0.7rem;
+  border-radius: 50%;
+  display: inline-block;
+  background: #4a5568;
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.25) inset;
+}
+
+.sign-lamp.lamp-green {
+  color: #b8f0d8;
+}
+
+.sign-lamp.lamp-green::before {
+  background: #2fd18a;
+  box-shadow: 0 0 8px rgba(47, 209, 138, 0.75);
+}
+
+.sign-lamp.lamp-red {
+  color: #ffc4d0;
+}
+
+.sign-lamp.lamp-red::before {
+  background: var(--danger);
+  box-shadow: 0 0 8px rgba(255, 107, 107, 0.75);
+}
+
+.sign-lamp.lamp-grey {
+  color: var(--muted);
+}

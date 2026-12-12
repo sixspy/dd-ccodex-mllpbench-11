@@ -17,7 +17,15 @@ from mllpbench.hl7.segment_lexicon import CLINICAL_NOTES, all_segments, lookup_f
 from mllpbench.ingest.hex_preview import hex_dump
 from mllpbench.ingest.pipeline import IngestPipeline
 from mllpbench.ledger.archive_reader import ArchiveReader
-from mllpbench.ledger.status_codes import STATUS_LABELS
+from mllpbench.ledger.status_codes import (
+    SIGNOFF_GREEN,
+    SIGNOFF_GREY,
+    SIGNOFF_LABELS,
+    SIGNOFF_NACKED,
+    SIGNOFF_RED,
+    SIGNOFF_SIGNED,
+    STATUS_LABELS,
+)
 from mllpbench.router.narratives import ROUTE_NARRATIVES
 from mllpbench.router.profiles import PROFILES
 from mllpbench.seg_catalog.registry import catalog_summary, list_catalog
@@ -38,6 +46,26 @@ class IngestTextBody(BaseModel):
 class IngestBytesBody(BaseModel):
     b64: str
     source_facility: str = "LAB"
+
+
+def _lamp_state(row: dict) -> str:
+    """签收灯唯一口径：只有 signoff=signed 为绿；nacked 为红；其余为灰。"""
+    signoff = row.get("signoff") or "unsigned"
+    if signoff == SIGNOFF_SIGNED:
+        return SIGNOFF_GREEN
+    if signoff == SIGNOFF_NACKED:
+        return SIGNOFF_RED
+    return SIGNOFF_GREY
+
+
+def _decorate_message_row(row: dict) -> dict:
+    row["status_label"] = STATUS_LABELS.get(row["status"], row["status"])
+    signoff = row.get("signoff") or "unsigned"
+    row["signoff"] = signoff
+    row["signoff_label"] = SIGNOFF_LABELS.get(signoff, signoff)
+    row["lamp"] = _lamp_state(row)
+    row["signoff_green"] = row["lamp"] == SIGNOFF_GREEN
+    return row
 
 
 def create_app() -> FastAPI:
@@ -122,8 +150,25 @@ def create_app() -> FastAPI:
         else:
             rows = store.fetchall("SELECT * FROM messages ORDER BY id DESC LIMIT 80")
         for row in rows:
-            row["status_label"] = STATUS_LABELS.get(row["status"], row["status"])
+            _decorate_message_row(row)
         return {"rows": rows}
+
+    @app.get("/api/signoff/lamp")
+    def signoff_lamp(control_id: str, user: dict = Depends(require_user)):
+        """按控制号查签收灯终态，供检验口验收三分区一致性。"""
+        store = get_store()
+        row = MessageRepo(store).by_control_id(control_id)
+        if row is None:
+            return {
+                "ok": True,
+                "control_id": control_id,
+                "found": False,
+                "lamp": SIGNOFF_GREY,
+                "signoff_green": False,
+            }
+        _decorate_message_row(row)
+        return {"ok": True, "control_id": control_id, "found": True, "row": row,
+                "lamp": row["lamp"], "signoff_green": row["signoff_green"]}
 
     @app.get("/api/rejects")
     def rejects(user: dict = Depends(require_user)):

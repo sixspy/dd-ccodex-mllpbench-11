@@ -13,6 +13,12 @@ ACK_CODES = {
     "CR": "确认拒绝",
 }
 
+# 可签收（绿灯）只认这两个明确肯定码。
+POSITIVE_ACK_CODES = frozenset({"AA", "CA"})
+
+# 明确否定应答码：HIS 核心回传这些码时，接口机不得点亮签收绿灯。
+NEGATIVE_ACK_CODES = frozenset({"AE", "AR", "CE", "CR"})
+
 MESSAGE_TYPES = {
     "ADT^A01": "入院",
     "ADT^A03": "出院",

@@ -78,6 +78,81 @@ class MessageRepo:
             (status, now, message_id),
         )
 
+    def apply_signoff(
+        self,
+        message_id: int,
+        *,
+        signoff: str,
+        code: str,
+        status: str,
+        issues_json: str | None = None,
+    ) -> None:
+        """原子写入签收灯与状态，避免灯与册分两次提交而漂移。"""
+        now = datetime.now(timezone.utc).isoformat()
+        if issues_json is None:
+            self.store.execute(
+                "UPDATE messages SET signoff = ?, signoff_code = ?, signoff_at = ?, "
+                "status = ?, updated_at = ? WHERE id = ?",
+                (signoff, code, now, status, now, message_id),
+            )
+        else:
+            self.store.execute(
+                "UPDATE messages SET signoff = ?, signoff_code = ?, signoff_at = ?, "
+                "status = ?, issues_json = ?, updated_at = ? WHERE id = ?",
+                (signoff, code, now, status, issues_json, now, message_id),
+            )
+
+    def confirm_signoff_if_unsigned(
+        self,
+        message_id: int,
+        *,
+        code: str,
+        require_landed: bool = True,
+    ) -> bool:
+        """仅当父消息尚未签收且已落地时点亮绿灯；NACK 已熄灭的灯不得再点亮。"""
+        now = datetime.now(timezone.utc).isoformat()
+        guard = " AND status = 'landed'" if require_landed else ""
+        cur = self.store.execute(
+            "UPDATE messages SET signoff = 'signed', signoff_code = ?, "
+            "signoff_at = ?, updated_at = ? "
+            "WHERE id = ? AND signoff = 'unsigned'" + guard,
+            (code, now, now, message_id),
+        )
+        return cur.rowcount > 0
+
+    def seal_nack_if_unsigned(
+        self,
+        message_id: int,
+        *,
+        code: str = "",
+        issues_json: str | None = None,
+    ) -> bool:
+        """NACK 硬拒：仅当灯尚未熄灭时熄灭并回落为拒签。
+
+        并发两路 NACK 时只有一路能完成状态迁移，另一路为 no-op，
+        由此保证签收灯只熄灭一次、状态机不被拉回可签收。
+        """
+        now = datetime.now(timezone.utc).isoformat()
+        if issues_json is None:
+            cur = self.store.execute(
+                "UPDATE messages SET signoff = 'nacked', status = 'nacked', "
+                "signoff_code = ?, signoff_at = ?, updated_at = ? "
+                "WHERE id = ? AND signoff = 'unsigned'",
+                (code, now, now, message_id),
+            )
+        else:
+            cur = self.store.execute(
+                "UPDATE messages SET signoff = 'nacked', status = 'nacked', "
+                "signoff_code = ?, signoff_at = ?, issues_json = ?, updated_at = ? "
+                "WHERE id = ? AND signoff = 'unsigned'",
+                (code, now, issues_json, now, message_id),
+            )
+        return cur.rowcount > 0
+
+    def count_landing_rows(self) -> int:
+        row = self.store.fetchone("SELECT COUNT(*) AS c FROM messages")
+        return int(row["c"]) if row else 0
+
     def list_by_status(self, status: str, limit: int = 50) -> list[dict]:
         return self.store.fetchall(
             "SELECT * FROM messages WHERE status = ? ORDER BY id DESC LIMIT ?",
@@ -126,6 +201,31 @@ class RejectRepo:
             (control_id, reason, detail, now),
         )
         return int(cur.lastrowid)
+
+    def add_nack_audit(
+        self,
+        control_id: str,
+        *,
+        reason: str,
+        detail: str,
+        audit: dict,
+    ) -> bool:
+        """写入核心 NACK 拒收审计；同控制号重复 NACK 幂等，返回是否新插入。"""
+        now = datetime.now(timezone.utc).isoformat()
+        cur = self.store.execute(
+            "INSERT OR IGNORE INTO reject_corridor"
+            "(control_id, reason, detail, created_at, kind, audit_json) "
+            "VALUES (?,?,?,?,?,?)",
+            (
+                control_id,
+                reason,
+                detail,
+                now,
+                "core_nack",
+                json.dumps(audit, ensure_ascii=False),
+            ),
+        )
+        return cur.rowcount > 0
 
     def recent(self, limit: int = 40) -> list[dict]:
         return self.store.fetchall(
